@@ -34,9 +34,16 @@ async function status(tabId, badge, title, color) {
 const DEFAULT_TITLE = "Download with Open Video Downloader (Alt+Shift+Y)";
 let busy = false;
 
+function notify(message) {
+  browser.notifications.create({ type: "basic", iconUrl: "icon.svg", title: "Video Download", message });
+}
+
 async function send(tab, raw) {
   const link = youtubeLink(raw);
-  if (!link) return status(tab.id, "?", "Not a YouTube video or playlist link", "#b45309");
+  if (!link) {
+    notify("That isn't a YouTube video or playlist.");
+    return status(tab.id, "?", "Not a YouTube video or playlist link", "#b45309");
+  }
   if (busy) return;
   busy = true;
   try {
@@ -46,7 +53,11 @@ async function send(tab, raw) {
     await status(tab.id, "✓", "Sent to Open Video Downloader", "#15803d");
     setTimeout(() => status(tab.id, "", DEFAULT_TITLE), 4000);
   } catch (e) {
-    await status(tab.id, "!", `Failed: ${e.message}`, "#b91c1c");
+    const message = /unexpected error|no such native/i.test(e.message)
+      ? "The one-time setup hasn't been run. Extract send-to-ovd-setup.zip and double-click install.bat."
+      : e.message;
+    await status(tab.id, "!", `Failed: ${message}`, "#b91c1c");
+    notify(`Download not started. ${message}`);
   } finally {
     busy = false;
   }
@@ -54,13 +65,22 @@ async function send(tab, raw) {
 
 browser.action.onClicked.addListener((tab) => send(tab, tab.url));
 
-// Right-click a YouTube link on any page to send it without opening it.
-browser.runtime.onInstalled.addListener(() => {
+// Right-click menu: one item for links on any page, one for the video or page on YouTube.
+const TITLE = "Download with Open Video Downloader";
+const YOUTUBE = ["*://*.youtube.com/*", "*://*.youtube-nocookie.com/*", "*://youtu.be/*"];
+browser.runtime.onInstalled.addListener(async () => {
+  await browser.contextMenus.removeAll();
+  browser.contextMenus.create({ id: "send-link", title: TITLE, contexts: ["link"], targetUrlPatterns: YOUTUBE });
   browser.contextMenus.create({
-    id: "send-link",
-    title: "Download with Open Video Downloader",
-    contexts: ["link"],
-    targetUrlPatterns: ["*://*.youtube.com/*", "*://youtu.be/*"],
+    id: "send-video", title: TITLE, contexts: ["page", "video", "frame"], documentUrlPatterns: YOUTUBE,
   });
 });
-browser.contextMenus.onClicked.addListener((info, tab) => send(tab, info.linkUrl));
+
+browser.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === "send-link") return send(tab, info.linkUrl);
+  let link = null;
+  try {
+    link = await browser.tabs.sendMessage(tab.id, "video-link", { frameId: info.frameId || 0 });
+  } catch { /* page opened before the extension was installed */ }
+  send(tab, link || info.frameUrl || info.pageUrl);
+});
