@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video Download",
-  "version": "1.2",
+  "version": "1.3",
   "description": "Downloads the YouTube video you're on with Open Video Downloader, at the highest resolution.",
   "icons": {
     "96": "icon.svg"
@@ -47,7 +47,8 @@
         "*://*.youtube-nocookie.com/*"
       ],
       "js": [
-        "content.js"
+        "content.js",
+        "clip.js"
       ],
       "run_at": "document_start",
       "all_frames": true

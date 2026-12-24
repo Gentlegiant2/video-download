@@ -28,10 +28,28 @@ Add-Type -Namespace Ovd -Name Keys -MemberDefinition @'
 [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
 '@
 
+# The selection is picked up by the yt-dlp plugin when the app downloads this video.
+function Save-Clip($videoId, $clip) {
+    $folder = Join-Path $env:LOCALAPPDATA 'SendToOVD\clips'
+    $file = Join-Path $folder "$videoId.json"
+    if (-not $clip) { Remove-Item $file -ErrorAction SilentlyContinue; return }
+    $data = @{ start = [double]$clip.start; end = [double]$clip.end; created = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+    if ($data.start -lt 0 -or $data.end -le $data.start) { throw 'The end time must be after the start time' }
+    if ($clip.crop) {
+        $x = [double]$clip.crop.x; $y = [double]$clip.crop.y; $w = [double]$clip.crop.w; $h = [double]$clip.crop.h
+        if ($x -lt 0 -or $y -lt 0 -or $w -le 0 -or $h -le 0 -or ($x + $w) -gt 1.0001 -or ($y + $h) -gt 1.0001) { throw 'Bad crop area' }
+        $data.crop = @{ x = $x; y = $y; w = $w; h = $h }
+    }
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    $data | ConvertTo-Json | Set-Content -Path $file -Encoding ASCII
+}
+
 function Get-App { Get-Process -Name 'open-video-downloader' -ErrorAction SilentlyContinue }
 
 try {
-    $url = [string](Read-Message).url
+    $request = Read-Message
+    if ($request.ping) { Write-Message @{ ok = $true; version = 2 }; exit }
+    $url = [string]$request.url
     if ($url -notmatch '^https://www\.youtube\.com/(watch\?v=[\w-]{11}|playlist\?list=[\w-]+)$') {
         throw 'Not a YouTube link'
     }
@@ -55,6 +73,8 @@ try {
         if ((Get-Date) -gt $deadline) { throw 'A modifier key is still held down' }
         Start-Sleep -Milliseconds 50
     }
+
+    if ($url -match 'watch\?v=([\w-]{11})$') { Save-Clip $Matches[1] $request.clip }
 
     $previous = $null
     try { $previous = Get-Clipboard -Raw } catch { }

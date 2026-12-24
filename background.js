@@ -38,7 +38,7 @@ function notify(message) {
   browser.notifications.create({ type: "basic", iconUrl: "icon.svg", title: "Video Download", message });
 }
 
-async function send(tab, raw) {
+async function send(tab, raw, clip) {
   const link = youtubeLink(raw);
   if (!link) {
     notify("That isn't a YouTube video or playlist.");
@@ -48,7 +48,11 @@ async function send(tab, raw) {
   busy = true;
   try {
     await status(tab.id, "…", "Sending to Open Video Downloader", "#2563eb");
-    const reply = await browser.runtime.sendNativeMessage(HOST, { url: link });
+    if (clip) {
+      const hello = await browser.runtime.sendNativeMessage(HOST, { ping: true });
+      if (!hello || hello.version !== 2) throw new Error("Clips need the new setup. Run install.bat from the latest zip.");
+    }
+    const reply = await browser.runtime.sendNativeMessage(HOST, { url: link, clip });
     if (!reply || !reply.ok) throw new Error((reply && reply.error) || "No answer from the helper");
     await status(tab.id, "✓", "Sent to Open Video Downloader", "#15803d");
     setTimeout(() => status(tab.id, "", DEFAULT_TITLE), 4000);
@@ -74,13 +78,29 @@ browser.runtime.onInstalled.addListener(async () => {
   browser.contextMenus.create({
     id: "send-video", title: TITLE, contexts: ["page", "video", "frame"], documentUrlPatterns: YOUTUBE,
   });
+  browser.contextMenus.create({
+    id: "clip-video", title: "Download a clip…", contexts: ["page", "video", "frame"], documentUrlPatterns: YOUTUBE,
+  });
 });
 
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === "send-link") return send(tab, info.linkUrl);
+  if (info.menuItemId === "clip-video") {
+    try {
+      await browser.tabs.sendMessage(tab.id, "open-clip", { frameId: info.frameId || 0 });
+    } catch {
+      notify("Reload the YouTube page, then try again.");
+    }
+    return;
+  }
   let link = null;
   try {
     link = await browser.tabs.sendMessage(tab.id, "video-link", { frameId: info.frameId || 0 });
   } catch { /* page opened before the extension was installed */ }
   send(tab, link || info.frameUrl || info.pageUrl);
+});
+
+browser.runtime.onMessage.addListener((message, sender) => {
+  if (message.type === "clip") send(sender.tab, message.link, message.clip);
+  if (message.type === "notify") notify(message.text);
 });
